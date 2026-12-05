@@ -1,0 +1,138 @@
+# StockFlow — B2B inventory & order management
+
+A portfolio-grade, single-company distribution operations application. Track physical and reserved inventory, create orders, enforce role permissions and retain a ledger of every stock movement. All demo data is fictional.
+
+## Quick start (Windows, PowerShell, no Docker)
+
+Install Python 3.13 or 3.14 and Node.js 22 LTS (including npm). Open PowerShell in the extracted `StockFlow` folder. Internet access is needed once to install dependencies. No paid services required.
+
+**Terminal 1 — backend**
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m alembic upgrade head
+.\.venv\Scripts\python.exe -m app.seed --demo
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+This uses SQLite (`backend/stockflow.db`) for an easy first run. Using the venv Python directly avoids PowerShell execution-policy problems. Python 3.13 is the verified test version; if 3.14 dependency installation fails, use `py -3.13 -m venv .venv` after installing Python 3.13.
+
+**Terminal 2 — frontend** (from the StockFlow root)
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+If PowerShell blocks npm.ps1, use `npm.cmd install` and `npm.cmd run dev`.
+
+Open http://127.0.0.1:5173. Swagger API docs: http://127.0.0.1:8000/docs. Health: http://127.0.0.1:8000/health. Keep both terminals running. Ctrl+C stops each service.
+
+## PostgreSQL mode (recommended for final portfolio)
+
+Install Docker Desktop/Compose. From the root folder:
+
+```powershell
+docker compose up --build
+```
+
+Open http://localhost:8080 (frontend), http://localhost:8000/docs (API). Compose builds the frontend and backend, initializes PostgreSQL, applies Alembic migrations and seeds demo data. `docker compose down` stops it without deleting the named database volume. Do not use `down -v` unless you intentionally want to erase all Docker database data. Local ports bind to loopback. On first build, internet access is required for container images and dependencies. The Docker and PostgreSQL runtime were not available in the authoring environment; verify this mode locally.
+
+For a manually installed PostgreSQL server, create an empty database and set `$env:DATABASE_URL = 'postgresql+psycopg://USER:PASSWORD@localhost:5432/stockflow'` before running migrations and the API. URL-encode credentials if needed. Do not paste real credentials into Git.
+
+## Demo accounts (local only)
+
+Username: `admin`, `manager`, `sales`, `warehouse`, or `viewer`.
+All demo accounts use `StockFlowDemo123!`. The seed command is explicit in native setup and defaults to enabled in local Docker mode. These are intentionally public sample credentials, not production secrets.
+
+| Role | Permissions |
+|---|---|
+| Admin | All operations, create staff accounts |
+| Manager | Catalogue, partners, orders, receipts, adjustments, audit |
+| Sales | Create customers and orders; confirm/cancel orders |
+| Warehouse | Receive stock and ship confirmed orders |
+| Viewer | Read catalogue, inventory, order and ledger reports |
+
+All roles can see company-wide operational data. There is no multi-tenant isolation. The backend enforces permissions; frontend controls are not the security boundary.
+
+## Demo walkthrough
+
+1. Sign in as sales and create an order for Apex Retail at Hyderabad Central, with 7 USB-C docks. Check its DRAFT status.
+2. Confirm the order. Inventory changes from 70 physical / 0 reserved / 70 available to 70 / 7 / 63 (fresh seed).
+3. Create a second order for more than 63 docks in the same warehouse and attempt confirmation. The server rejects it with HTTP 409; the order remains DRAFT.
+4. Sign in as warehouse and ship the first order. Physical stock becomes 63, reserved becomes 0, available remains 63.
+5. Create another order, confirm then cancel it; reserved stock is released. Check the Stock ledger and manager Audit trail.
+6. Use the inventory CSV export. Try accessing a prohibited endpoint using a viewer account in Swagger.
+
+## Stack and architecture
+
+React + TypeScript + Vite + Tailwind CSS and custom CSS; FastAPI + Pydantic; SQLAlchemy 2 ORM; Alembic; SQLite for development and PostgreSQL for Docker; JWT bearer authentication with Argon2 password hashing; pytest + HTTPX; Docker Compose; GitHub Actions CI.
+
+```mermaid
+flowchart TD
+    A[React UI] -->|REST JSON + bearer token| B[FastAPI routes]
+    B --> C[Authentication and role checks]
+    C --> D[Business services]
+    D --> E[SQLAlchemy transaction]
+    E --> F[(PostgreSQL or local SQLite)]
+```
+
+```mermaid
+erDiagram
+    USER ||--o{ ORDER : creates
+    CUSTOMER ||--o{ ORDER : places
+    WAREHOUSE ||--o{ ORDER : fulfils
+    ORDER ||--|{ ORDER_ITEM : contains
+    PRODUCT ||--o{ ORDER_ITEM : priced_as
+    PRODUCT ||--o{ BALANCE : tracks
+    WAREHOUSE ||--o{ BALANCE : stores
+    PRODUCT ||--o{ MOVEMENT : records
+    WAREHOUSE ||--o{ MOVEMENT : records
+    ORDER o|--o{ MOVEMENT : references
+    SUPPLIER o|--o{ MOVEMENT : supplies
+    USER ||--o{ MOVEMENT : performs
+    USER ||--o{ AUDIT : performs
+```
+
+`backend/app/models.py`: schema and integrity constraints. `schemas.py`: request validation. `security.py`: token and password handling. `services.py`: atomic stock changes and order state machine. `main.py`: REST routes, reports and middleware. `alembic/versions`: initial schema migration. `frontend/src`: React UI, typed API client, types, styling.
+
+### Inventory rules
+
+`available = on_hand - reserved`. Confirmation reserves units, shipment decrements both physical and reserved units, cancellation releases reserved units, receipts increase physical stock and adjustments change physical stock only. A conditional SQL UPDATE enforces available-stock constraints atomically; the order-state update is also conditional. All line changes and ledger entries are committed together. Sort product IDs consistently for multi-line operations. Database CHECK constraints prevent negative or over-reserved stock. SQLite can reject concurrent writes as busy (503); refresh before retrying. PostgreSQL concurrency requires separate verification. Prices use integer paise, preserving order-time unit prices. The ledger has no mutation endpoints. It is append-only at the application level, not tamper-proof against a database administrator.
+
+Order transitions: DRAFT → CONFIRMED → SHIPPED; DRAFT or CONFIRMED → CANCELLED. No arbitrary transition, no overselling, no deletion of historical data. Products can be edited; partners and warehouses can be created/listed. Stock reports include existing product/warehouse balances (not all hypothetical product/warehouse combinations).
+
+### API
+
+All endpoints except `/health` and `/api/auth/login` require a bearer token. Swagger `/docs` documents the routes and request schemas. Use OAuth2 Authorize with demo username/password. Core resources: `/api/products`, `/api/warehouses`, `/api/customers`, `/api/suppliers`, `/api/users`, `/api/orders`, `/api/inventory`, `/api/movements`, `/api/audit`, `/api/dashboard`; actions `/api/orders/{id}/confirm`, `/ship`, `/cancel`; `/api/inventory/receipts`, `/api/inventory/adjustments`; `/api/reports/inventory.csv`. List endpoints accept `limit` (1–100) and `offset`; some support search/status/warehouse filtering. The portfolio UI loads the first 100 catalog choices into dropdowns; scalable server-side option search is a future improvement.
+
+## Tests
+
+From `backend`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+The test suite creates an isolated temporary SQLite database. It covers auth, authorization, validation, unique SKU, reservation, shipment, cancellation, atomic multi-line rollback, insufficient inventory, receipts/adjustments, audit/reporting and ledger reconciliation. Nine tests passed in the authoring environment using Python 3.13. The migration and seed also ran successfully on a fresh local SQLite database. GitHub Actions runs backend tests and frontend build after pushing the repository; this workflow is included but has not run on GitHub. Frontend npm installation/build and Docker/PostgreSQL execution could not be verified in the authoring environment because npm network access and Docker were unavailable.
+
+## Production boundary / future enhancements
+
+This is a local portfolio v1, not a production-certified ERP. Before public exposure: disable demo seeding, remove demo login hints, initialize a real admin (`python -m app.seed --admin`), configure strong persistent JWT_SECRET, rotate all passwords, set strict CORS and HTTPS, add login rate limiting, token revocation/refresh, staff deactivation/reset flows, database backups, monitoring, PostgreSQL concurrent integration tests, dependency audit and a lockfile (`npm install` creates one). Do not reuse seeded demo databases for production. JWTs are held in browser memory, expire after one hour, and are lost on page reload. There is no payment, GST invoicing, purchase-order lifecycle, stock transfer, return processing, multi-tenant SaaS or public cloud deployment. CI is configured, not CD. Supplier receipts, low-stock dashboard, CSV and audit history are included. No paid cloud or AI API is required.
+
+## References
+
+- FastAPI JWT/password hashing: https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/
+- SQLAlchemy ORM DML: https://docs.sqlalchemy.org/en/20/orm/queryguide/dml.html
+- PostgreSQL concurrency: https://www.postgresql.org/docs/current/mvcc.html
+- React + TypeScript: https://react.dev/learn/typescript
+- Vite: https://vite.dev/guide/
+- Docker Compose startup: https://docs.docker.com/compose/how-tos/startup-order/
+- OWASP API risks: https://owasp.org/www-project-api-security/
+
+## Resume wording
+
+After you run, understand, modify and test the project, describe your actual contribution accurately. For example: “Implemented and tested inventory reservation and order-state workflows in a Python/FastAPI and React portfolio application; used SQLAlchemy transactions and role-based authorization to preserve stock consistency.” Only claim PostgreSQL, Docker, CI and deployment after verifying them yourself. Do not invent performance metrics or commercial users.
