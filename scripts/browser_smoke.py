@@ -42,7 +42,7 @@ with sync_playwright() as p:
     page.screenshot(path=str(OUT / "orders.png"), full_page=True)
     nav(page, "Inventory")
     expect(page.get_by_role("heading", name="Stock balances")).to_be_visible()
-    expect(page.get_by_text("USB-C Dock", exact=True).first).to_be_visible()
+    expect(page.get_by_role("cell").filter(has_text="USB-C Dock").first).to_be_visible()
     with page.expect_download() as download:
         page.get_by_role("button", name="Export CSV").click()
     assert download.value.suggested_filename.endswith(".csv")
