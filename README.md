@@ -59,7 +59,7 @@ All demo accounts use `StockFlowDemo123!`. The seed command is explicit in nativ
 | Warehouse | Receive stock and ship confirmed orders |
 | Viewer | Read catalogue, inventory, order and ledger reports |
 
-All roles can see company-wide operational data. There is no multi-tenant isolation. The backend enforces permissions; frontend controls are not the security boundary.
+All five roles can read operational data and export inventory CSV; only admin can list/create users, only admin/manager can read audit records and manage catalogue/warehouses/suppliers or adjust stock, admin/manager/sales can create customers/orders and confirm/cancel orders, and admin/manager/warehouse can receive/ship stock. All roles can see company-wide operational data. There is no multi-tenant isolation. The backend enforces permissions; frontend controls are not the security boundary.
 
 ## Demo walkthrough
 
@@ -124,7 +124,7 @@ The test suite creates an isolated temporary SQLite database. It covers auth, au
 
 ## Production boundary / future enhancements
 
-This is a local portfolio v1, not a production-certified ERP. Before public exposure: disable demo seeding, remove demo login hints, initialize a real admin (`python -m app.seed --admin`), configure strong persistent JWT_SECRET, rotate all passwords, set strict CORS and HTTPS, add login rate limiting, token revocation/refresh, staff deactivation/reset flows, database backups, monitoring, PostgreSQL concurrent integration tests, dependency audit (the frontend lockfile is committed). Do not reuse seeded demo databases for production. JWTs are held in browser memory, expire after one hour, and are lost on page reload. There is no payment, GST invoicing, purchase-order lifecycle, stock transfer, return processing, multi-tenant SaaS or public cloud deployment. CI is configured, not CD. Supplier receipts, low-stock dashboard, CSV and audit history are included. No paid cloud or AI API is required.
+This is a local portfolio v1, not a production-certified ERP. Before public exposure: disable demo seeding, remove demo login hints, initialize a real admin (`python -m app.seed --admin`), configure strong persistent JWT_SECRET, rotate all passwords, set strict CORS and HTTPS, add login rate limiting, refresh-token lifecycle, staff deactivation/reset flows, database backups, monitoring, PostgreSQL concurrent integration tests, dependency audit (the frontend lockfile is committed). Do not reuse seeded demo databases for production. JWTs are held in browser memory, expire after one hour, and are lost on page reload. Each login creates a database-backed session; successful sign-out deletes that session and rejects subsequent reuse of its token. Migration 0002 is required. Existing pre-upgrade tokens are invalidated. There is no payment, GST invoicing, purchase-order lifecycle, stock transfer, return processing, multi-tenant SaaS or public cloud deployment. CI is configured, not CD. Supplier receipts, low-stock dashboard, CSV and audit history are included. No paid cloud or AI API is required.
 
 ## References
 
