@@ -124,3 +124,114 @@ def test_concurrent_reservations_postgresql(client, auth):
     winner = ids[codes.index(200)]
     assert action(client, auth, winner, "cancel").status_code == 200
     assert balance(client, auth)["available"] == available
+
+# Explicit business permission matrix. The test inventory also guards against
+# accidentally adding a new API route without documenting its access policy.
+ALL = {'admin', 'manager', 'sales', 'warehouse', 'viewer'}
+CATALOG = {'admin', 'manager'}
+SALES = {'admin', 'manager', 'sales'}
+WAREHOUSE = {'admin', 'manager', 'warehouse'}
+READ_ROUTES = [
+    '/api/auth/me', '/api/products', '/api/warehouses', '/api/customers',
+    '/api/suppliers', '/api/inventory', '/api/movements', '/api/orders',
+    '/api/orders/{ident}', '/api/dashboard', '/api/reports/inventory.csv',
+]
+MATRIX = [('GET', path, ALL) for path in READ_ROUTES] + [
+    ('GET', '/api/users', {'admin'}),
+    ('GET', '/api/audit', CATALOG),
+    ('POST', '/api/users', {'admin'}),
+    ('POST', '/api/products', CATALOG),
+    ('PUT', '/api/products/{ident}', CATALOG),
+    ('POST', '/api/warehouses', CATALOG),
+    ('POST', '/api/customers', SALES),
+    ('POST', '/api/suppliers', CATALOG),
+    ('POST', '/api/inventory/receipts', WAREHOUSE),
+    ('POST', '/api/inventory/adjustments', CATALOG),
+    ('POST', '/api/orders', SALES),
+    ('POST', '/api/orders/{ident}/confirm', SALES),
+    ('POST', '/api/orders/{ident}/ship', WAREHOUSE),
+    ('POST', '/api/orders/{ident}/cancel', SALES),
+    ('POST', '/api/auth/logout', ALL),
+]
+
+def test_permission_matrix_covers_all_api_routes():
+    actual = {(method, route.path) for route in app.routes
+              if route.path.startswith('/api/') for method in route.methods}
+    expected = {(method, path) for method, path, _ in MATRIX}
+    assert actual == expected | {('POST', '/api/auth/login')}
+
+def matrix_payload(path, role):
+    if path == '/api/users':
+        return {'username': 'matrix_' + role, 'password': 'MatrixTestPassword123!', 'role': 'viewer'}
+    if path.startswith('/api/products'):
+        return {'sku': 'RBAC-' + role, 'name': 'Matrix product', 'category': 'Test', 'price_paise': 100, 'reorder_level': 0}
+    if path == '/api/warehouses':
+        return {'name': 'Matrix warehouse ' + role, 'location': 'Test'}
+    if path in ('/api/customers', '/api/suppliers'):
+        return {'name': 'Matrix ' + role, 'email': role + '@example.test'}
+    if path.startswith('/api/inventory/'):
+        return {'product_id': 1, 'warehouse_id': 1, 'quantity': 1, 'reason': 'RBAC test'}
+    if path == '/api/orders':
+        return {'customer_id': 1, 'warehouse_id': 1, 'items': [{'product_id': 1, 'quantity': 1}]}
+    return {}
+
+@pytest.mark.parametrize('method,path,allowed', MATRIX)
+def test_role_permission_matrix(client, auth, method, path, allowed):
+    # Missing IDs deliberately exercise authorization before resource lookup.
+    # Existing workflow tests exercise successful transitions with real orders.
+    url = path.replace('{ident}', '2147483647')
+    for role in sorted(ALL | {'anonymous'}):
+        headers = auth.get(role, {})
+        if path == '/api/auth/logout' and role != 'anonymous':
+            # Do not invalidate the shared test fixture's sessions.
+            login = client.post('/api/auth/login', data={'username': role, 'password': 'StockFlowDemo123!'})
+            assert login.status_code == 200
+            headers = {'Authorization': 'Bearer ' + login.json()['access_token']}
+        kwargs = {'json': matrix_payload(path, role)} if method != 'GET' else {}
+        response = client.request(method, url, headers=headers, **kwargs)
+        expected = 401 if role == 'anonymous' else 403 if role not in allowed else 404 if '{ident}' in path else 201 if method == 'POST' and path != '/api/auth/logout' else 200
+        assert response.status_code == expected, (role, method, path, response.text)
+
+def test_logout_revokes_only_current_session(client):
+    def sign_in():
+        r = client.post('/api/auth/login', data={'username': 'viewer', 'password': 'StockFlowDemo123!'})
+        assert r.status_code == 200
+        return {'Authorization': 'Bearer ' + r.json()['access_token']}
+    first, second = sign_in(), sign_in()
+    assert first != second
+    assert client.post('/api/auth/logout', headers=first).status_code == 200
+    assert client.get('/api/dashboard', headers=first).status_code == 401
+    assert client.post('/api/auth/logout', headers=first).status_code == 401
+    assert client.get('/api/dashboard', headers=second).status_code == 200
+    assert client.post('/api/auth/logout', headers=second).status_code == 200
+
+def test_invalid_and_expired_tokens(client):
+    import jwt
+    from app.security import SECRET
+    from datetime import datetime, timezone
+    payload = {'sub': '1', 'iss': 'stockflow', 'jti': 'unknown-session',
+               'exp': int(datetime.now(timezone.utc).timestamp()) + 60}
+    for token_value in ('invalid', jwt.encode(payload, SECRET, algorithm='HS256'),
+                        jwt.encode({**payload, 'exp': 1}, SECRET, algorithm='HS256')):
+        assert client.get('/api/dashboard', headers={'Authorization': 'Bearer ' + token_value}).status_code == 401
+
+def test_role_is_rechecked_and_disabled_account_denied(client, auth):
+    from app.models import User
+    with Session() as db:
+        viewer = db.scalar(select(User).where(User.username == 'viewer'))
+        viewer.role = 'manager'
+        db.commit()
+    try:
+        assert client.get('/api/audit', headers=auth['viewer']).status_code == 200
+        with Session() as db:
+            viewer = db.scalar(select(User).where(User.username == 'viewer'))
+            viewer.active = False
+            db.commit()
+        assert client.get('/api/dashboard', headers=auth['viewer']).status_code == 401
+        assert client.post('/api/auth/login', data={'username': 'viewer', 'password': 'StockFlowDemo123!'}).status_code == 401
+    finally:
+        with Session() as db:
+            viewer = db.scalar(select(User).where(User.username == 'viewer'))
+            viewer.role = 'viewer'
+            viewer.active = True
+            db.commit()
