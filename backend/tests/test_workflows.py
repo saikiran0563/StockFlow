@@ -101,3 +101,26 @@ def test_ledger_reconciles_and_export(client,auth):
     r=client.get('/api/reports/inventory.csv',headers=auth['viewer']);assert r.status_code==200 and 'available' in r.text
     assert client.get('/api/dashboard',headers=auth['viewer']).status_code==200
     assert client.get('/api/audit',headers=auth['manager']).json()
+
+def test_concurrent_reservations_postgresql(client, auth):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    if engine.dialect.name != "postgresql":
+        pytest.skip("Requires disposable PostgreSQL test database")
+    available = balance(client, auth)["available"]
+    assert available > 0
+    ids = [make(client, auth, [(1, available)]) for _ in range(2)]
+    barrier = Barrier(2)
+
+    def confirm_order(ident):
+        barrier.wait(timeout=10)
+        return action(client, auth, ident, "confirm").status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = list(pool.map(confirm_order, ids))
+    assert sorted(codes) == [200, 409]
+    assert balance(client, auth)["available"] == 0
+    winner = ids[codes.index(200)]
+    assert action(client, auth, winner, "cancel").status_code == 200
+    assert balance(client, auth)["available"] == available
