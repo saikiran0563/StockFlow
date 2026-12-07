@@ -1,10 +1,12 @@
 # StockFlow — B2B inventory & order management
 
+[![StockFlow checks](https://github.com/saikiran0563/StockFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/saikiran0563/StockFlow/actions/workflows/ci.yml)
+
 A portfolio-grade, single-company distribution operations application. Track physical and reserved inventory, create orders, enforce role permissions and retain a ledger of every stock movement. All demo data is fictional.
 
 ## Quick start (Windows, PowerShell, no Docker)
 
-Install Python 3.13 or 3.14 and Node.js 22 LTS (including npm). Open PowerShell in the extracted `StockFlow` folder. Internet access is needed once to install dependencies. No paid services required.
+Install Python 3.12 or 3.13 and Node.js 22 or 24 (including npm). Open PowerShell in the extracted `StockFlow` folder. Internet access is needed once to install dependencies. No paid services required.
 
 **Terminal 1 — backend**
 
@@ -17,13 +19,14 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-This uses SQLite (`backend/stockflow.db`) for an easy first run. Using the venv Python directly avoids PowerShell execution-policy problems. Python 3.13 is the verified test version; if 3.14 dependency installation fails, use `py -3.13 -m venv .venv` after installing Python 3.13.
+This uses SQLite (`backend/stockflow.db`) for an easy first run. Using the venv Python directly avoids PowerShell execution-policy problems. The original nine tests passed locally on Python 3.12.10 and in the authoring environment on 3.13.
 
 **Terminal 2 — frontend** (from the StockFlow root)
 
 ```powershell
 cd frontend
-npm install
+npm ci
+npm run build
 npm run dev
 ```
 
@@ -56,7 +59,7 @@ All demo accounts use `StockFlowDemo123!`. The seed command is explicit in nativ
 | Warehouse | Receive stock and ship confirmed orders |
 | Viewer | Read catalogue, inventory, order and ledger reports |
 
-All roles can see company-wide operational data. There is no multi-tenant isolation. The backend enforces permissions; frontend controls are not the security boundary.
+All five roles can read operational data and export inventory CSV; only admin can list/create users, only admin/manager can read audit records and manage catalogue/warehouses/suppliers or adjust stock, admin/manager/sales can create customers/orders and confirm/cancel orders, and admin/manager/warehouse can receive/ship stock. All roles can see company-wide operational data. There is no multi-tenant isolation. The backend enforces permissions; frontend controls are not the security boundary.
 
 ## Demo walkthrough
 
@@ -101,7 +104,7 @@ erDiagram
 
 ### Inventory rules
 
-`available = on_hand - reserved`. Confirmation reserves units, shipment decrements both physical and reserved units, cancellation releases reserved units, receipts increase physical stock and adjustments change physical stock only. A conditional SQL UPDATE enforces available-stock constraints atomically; the order-state update is also conditional. All line changes and ledger entries are committed together. Sort product IDs consistently for multi-line operations. Database CHECK constraints prevent negative or over-reserved stock. SQLite can reject concurrent writes as busy (503); refresh before retrying. PostgreSQL concurrency requires separate verification. Prices use integer paise, preserving order-time unit prices. The ledger has no mutation endpoints. It is append-only at the application level, not tamper-proof against a database administrator.
+`available = on_hand - reserved`. Confirmation reserves units, shipment decrements both physical and reserved units, cancellation releases reserved units, receipts increase physical stock and adjustments change physical stock only. A conditional SQL UPDATE enforces available-stock constraints atomically; the order-state update is also conditional. All line changes and ledger entries are committed together. Sort product IDs consistently for multi-line operations. Database CHECK constraints prevent negative or over-reserved stock. SQLite can reject concurrent writes as busy (503); refresh before retrying. PostgreSQL concurrency is covered by the opt-in CI test; check the actual run before claiming verification. Prices use integer paise, preserving order-time unit prices. The ledger has no mutation endpoints. It is append-only at the application level, not tamper-proof against a database administrator.
 
 Order transitions: DRAFT → CONFIRMED → SHIPPED; DRAFT or CONFIRMED → CANCELLED. No arbitrary transition, no overselling, no deletion of historical data. Products can be edited; partners and warehouses can be created/listed. Stock reports include existing product/warehouse balances (not all hypothetical product/warehouse combinations).
 
@@ -117,11 +120,11 @@ From `backend`:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-The test suite creates an isolated temporary SQLite database. It covers auth, authorization, validation, unique SKU, reservation, shipment, cancellation, atomic multi-line rollback, insufficient inventory, receipts/adjustments, audit/reporting and ledger reconciliation. Nine tests passed in the authoring environment using Python 3.13. The migration and seed also ran successfully on a fresh local SQLite database. GitHub Actions runs backend tests and frontend build after pushing the repository; this workflow is included but has not run on GitHub. Frontend npm installation/build and Docker/PostgreSQL execution could not be verified in the authoring environment because npm network access and Docker were unavailable.
+The test suite creates an isolated temporary SQLite database. It covers auth, authorization, validation, unique SKU, reservation, shipment, cancellation, atomic multi-line rollback, insufficient inventory, receipts/adjustments, audit/reporting and ledger reconciliation. Nine tests passed in the authoring environment using Python 3.13. The migration and seed also ran successfully on a fresh local SQLite database. The initial GitHub Actions run passed backend tests and the frontend build. The expanded workflow adds an isolated PostgreSQL test job, a concurrent reservation test (skipped under SQLite), and a Docker Compose browser smoke test. See the Actions badge for the current results; do not treat configured jobs as passed until the run is green. The smoke test checks browser login, order creation, confirmation, shipment and viewer restrictions; screenshots are uploaded as CI artifacts.
 
 ## Production boundary / future enhancements
 
-This is a local portfolio v1, not a production-certified ERP. Before public exposure: disable demo seeding, remove demo login hints, initialize a real admin (`python -m app.seed --admin`), configure strong persistent JWT_SECRET, rotate all passwords, set strict CORS and HTTPS, add login rate limiting, token revocation/refresh, staff deactivation/reset flows, database backups, monitoring, PostgreSQL concurrent integration tests, dependency audit and a lockfile (`npm install` creates one). Do not reuse seeded demo databases for production. JWTs are held in browser memory, expire after one hour, and are lost on page reload. There is no payment, GST invoicing, purchase-order lifecycle, stock transfer, return processing, multi-tenant SaaS or public cloud deployment. CI is configured, not CD. Supplier receipts, low-stock dashboard, CSV and audit history are included. No paid cloud or AI API is required.
+This is a local portfolio v1, not a production-certified ERP. Before public exposure: disable demo seeding, remove demo login hints, initialize a real admin (`python -m app.seed --admin`), configure strong persistent JWT_SECRET, rotate all passwords, set strict CORS and HTTPS, add login rate limiting, refresh-token lifecycle, staff deactivation/reset flows, database backups, monitoring, PostgreSQL concurrent integration tests, dependency audit (the frontend lockfile is committed). Do not reuse seeded demo databases for production. JWTs are held in browser memory, expire after one hour, and are lost on page reload. Each login creates a database-backed session; successful sign-out deletes that session and rejects subsequent reuse of its token. Migration 0002 is required. Existing pre-upgrade tokens are invalidated. There is no payment, GST invoicing, purchase-order lifecycle, stock transfer, return processing, multi-tenant SaaS or public cloud deployment. CI is configured, not CD. Supplier receipts, low-stock dashboard, CSV and audit history are included. No paid cloud or AI API is required.
 
 ## References
 
@@ -136,3 +139,11 @@ This is a local portfolio v1, not a production-certified ERP. Before public expo
 ## Resume wording
 
 After you run, understand, modify and test the project, describe your actual contribution accurately. For example: “Implemented and tested inventory reservation and order-state workflows in a Python/FastAPI and React portfolio application; used SQLAlchemy transactions and role-based authorization to preserve stock consistency.” Only claim PostgreSQL, Docker, CI and deployment after verifying them yourself. Do not invent performance metrics or commercial users.
+
+## Portfolio validation
+
+- [Actions runs](https://github.com/saikiran0563/StockFlow/actions): backend, frontend, PostgreSQL, and Docker/browser checks.
+- For Windows local Docker validation, stop native servers if port 8000 is occupied, then run `docker compose up --build -d --wait` and open http://localhost:8080. Use `docker compose logs` to diagnose issues and `docker compose down` to stop without deleting stock.
+- To run the browser smoke test on a fresh **disposable demo** Compose database, install Playwright into a separate Python environment (`python -m pip install playwright`, `python -m playwright install chromium`), then execute `python scripts/browser_smoke.py` from the repository root. It creates and ships an order, so do not run it on real business data.
+- For PostgreSQL tests outside CI, create a new empty database named `stockflow_test*`, set `STOCKFLOW_TEST_DATABASE_URL` to its connection URL, then run pytest from backend. Never point tests at your normal database. The test DB is not automatically dropped.
+- Deployment is deliberately not configured for a public demo with shared write-capable credentials. A secured HTTPS hosting environment and a non-demo administrator are prerequisites for production.

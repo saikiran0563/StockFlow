@@ -7,9 +7,9 @@ from sqlalchemy import select, func, text
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from .db import get_db
-from .models import User, Product, Warehouse, Customer, Supplier, Order, Balance, Movement, Audit
+from .models import User, Product, Warehouse, Customer, Supplier, Order, Balance, Movement, Audit, AuthSession
 from .schemas import ProductIn, WarehouseIn, PartnerIn, UserIn, OrderIn, StockIn
-from .security import current_user, require, verify_password, hash_password, token, DUMMY
+from .security import current_user, require, verify_password, hash_password, token, DUMMY, active_session
 from .services import found, audit, move, create_order, transition
 
 app = FastAPI(title='StockFlow API', version='1.0.0')
@@ -48,7 +48,13 @@ def login(form: OAuth2PasswordRequestForm=Depends(), db: Session=DB):
     user=db.scalar(select(User).where(User.username==form.username))
     if not verify_password(form.password,user.password_hash if user else DUMMY) or not user or not user.active:
         raise HTTPException(401,'Invalid credentials',headers={'WWW-Authenticate':'Bearer'})
-    return {'access_token':token(user),'token_type':'bearer'}
+    return {'access_token':token(user, db),'token_type':'bearer'}
+@app.post('/api/auth/logout')
+def logout(session: AuthSession=Depends(active_session), db: Session=DB):
+    db.delete(session)
+    db.commit()
+    return {'status':'ok'}
+
 @app.get('/api/auth/me')
 def me(user: User=read): return record(user)
 @app.get('/api/users')
