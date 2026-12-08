@@ -32,3 +32,10 @@ class StockIn(BaseModel):
     quantity: int = Field(ge=-1000000, le=1000000)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=250)]
     supplier_id: Positive | None = None
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+class AccountStatus(BaseModel):
+    active: bool
