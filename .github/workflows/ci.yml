@@ -80,3 +80,22 @@ jobs:
         if: failure()
       - run: docker compose down -v
         if: always()
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install pip-audit
+      - name: Python dependency audit (advisory)
+        continue-on-error: true
+        run: pip-audit -r backend/requirements.txt
+      - name: npm dependency audit (advisory)
+        continue-on-error: true
+        working-directory: frontend
+        run: npm audit --audit-level=high
