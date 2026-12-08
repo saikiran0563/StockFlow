@@ -152,6 +152,8 @@ MATRIX = [('GET', path, ALL) for path in READ_ROUTES] + [
     ('POST', '/api/orders/{ident}/ship', WAREHOUSE),
     ('POST', '/api/orders/{ident}/cancel', SALES),
     ('POST', '/api/auth/logout', ALL),
+    ('POST', '/api/auth/change-password', ALL),
+    ('PUT', '/api/users/{ident}/status', {'admin'}),
 ]
 
 def test_permission_matrix_covers_all_api_routes():
@@ -161,6 +163,10 @@ def test_permission_matrix_covers_all_api_routes():
     assert actual == expected | {('POST', '/api/auth/login')}
 
 def matrix_payload(path, role):
+    if path == '/api/auth/change-password':
+        return {'current_password': 'incorrect', 'new_password': 'MatrixNewPassword123!'}
+    if path == '/api/users/{ident}/status':
+        return {'active': False}
     if path == '/api/users':
         return {'username': 'matrix_' + role, 'password': 'MatrixTestPassword123!', 'role': 'viewer'}
     if path.startswith('/api/products'):
@@ -189,7 +195,7 @@ def test_role_permission_matrix(client, auth, method, path, allowed):
             headers = {'Authorization': 'Bearer ' + login.json()['access_token']}
         kwargs = {'json': matrix_payload(path, role)} if method != 'GET' else {}
         response = client.request(method, url, headers=headers, **kwargs)
-        expected = 401 if role == 'anonymous' else 403 if role not in allowed else 404 if '{ident}' in path else 201 if method == 'POST' and path != '/api/auth/logout' else 200
+        expected = 401 if role == 'anonymous' else 403 if role not in allowed else 403 if path == '/api/auth/change-password' else 404 if '{ident}' in path else 201 if method == 'POST' and path != '/api/auth/logout' else 200
         assert response.status_code == expected, (role, method, path, response.text)
 
 def test_logout_revokes_only_current_session(client):
