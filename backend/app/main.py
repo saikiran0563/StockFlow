@@ -1,19 +1,38 @@
-import csv, io, os
+import csv, io
 from fastapi import FastAPI, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.security import OAuth2PasswordRequestForm
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select, func, text
+from sqlalchemy import select, func, text, delete
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from .db import get_db
 from .models import User, Product, Warehouse, Customer, Supplier, Order, Balance, Movement, Audit, AuthSession
-from .schemas import ProductIn, WarehouseIn, PartnerIn, UserIn, OrderIn, StockIn
+from .schemas import ProductIn, WarehouseIn, PartnerIn, UserIn, OrderIn, StockIn, PasswordChange, AccountStatus
 from .security import current_user, require, verify_password, hash_password, token, DUMMY, active_session
+from .config import PRODUCTION, DEMO_PASSWORD, CORS_ORIGINS
+from .rate_limit import login_limiter
 from .services import found, audit, move, create_order, transition
 
-app = FastAPI(title='StockFlow API', version='1.0.0')
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173').split(','), allow_methods=['GET','POST','PUT'], allow_headers=['Authorization','Content-Type'])
+app = FastAPI(title='StockFlow API', version='1.1.0', docs_url=None if PRODUCTION else '/docs', redoc_url=None if PRODUCTION else '/redoc', openapi_url=None if PRODUCTION else '/openapi.json')
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=['GET','POST','PUT'], allow_headers=['Authorization','Content-Type'])
+@app.middleware('http')
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'DENY'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    if request.url.path.startswith('/api/'):
+        response.headers['Cache-Control'] = 'no-store'
+    return response
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={'detail':[
+        {'loc': list(e['loc']), 'msg': e['msg'], 'type': e['type']} for e in exc.errors()
+    ]})
+
 @app.exception_handler(IntegrityError)
 def integrity_error(request: Request, exc: IntegrityError):
     return JSONResponse(status_code=409, content={'detail':'Duplicate or invalid database record'})
@@ -44,8 +63,14 @@ O = Query(0,ge=0)
 def health(db: Session=DB):
     db.execute(text('SELECT 1')); return {'status':'ok'}
 @app.post('/api/auth/login')
-def login(form: OAuth2PasswordRequestForm=Depends(), db: Session=DB):
-    user=db.scalar(select(User).where(User.username==form.username))
+def login(request: Request, form: OAuth2PasswordRequestForm=Depends(), db: Session=DB):
+    if PRODUCTION:
+        retry = login_limiter.retry_after(request.client.host if request.client else 'unknown')
+        if retry:
+            raise HTTPException(429, 'Too many login attempts', headers={'Retry-After': str(retry)})
+    if len(form.username) > 80 or len(form.password) > 128 or (PRODUCTION and form.password == DEMO_PASSWORD):
+        raise HTTPException(401,'Invalid credentials',headers={'WWW-Authenticate':'Bearer'})
+    user=db.scalar(select(User).where(User.username==form.username).with_for_update())
     if not verify_password(form.password,user.password_hash if user else DUMMY) or not user or not user.active:
         raise HTTPException(401,'Invalid credentials',headers={'WWW-Authenticate':'Bearer'})
     return {'access_token':token(user, db),'token_type':'bearer'}
@@ -61,7 +86,36 @@ def me(user: User=read): return record(user)
 def users(user: User=admin,db: Session=DB,limit:int=L,offset:int=O): return page(db,User,limit,offset)
 @app.post('/api/users',status_code=201)
 def new_user(data:UserIn,user:User=admin,db:Session=DB):
+    if PRODUCTION and data.password == DEMO_PASSWORD:
+        raise HTTPException(422, 'Demo password is prohibited')
     return add(db,user,User,{'username':data.username,'role':data.role,'password_hash':hash_password(data.password),'active':True})
+@app.post('/api/auth/change-password')
+def change_password(data: PasswordChange, user: User=read, db: Session=DB):
+    account = db.scalar(select(User).where(User.id == user.id).with_for_update().execution_options(populate_existing=True))
+    if not account.active or not verify_password(data.current_password, account.password_hash):
+        raise HTTPException(403, 'Current password is incorrect or account is disabled')
+    if data.new_password == data.current_password or (PRODUCTION and data.new_password == DEMO_PASSWORD):
+        raise HTTPException(422, 'Choose a different non-demo password')
+    account.password_hash = hash_password(data.new_password)
+    db.execute(delete(AuthSession).where(AuthSession.user_id == account.id))
+    audit(db, user, 'PASSWORD_CHANGED', f'users:{account.id}')
+    db.commit()
+    return {'status':'ok'}
+
+@app.put('/api/users/{ident}/status')
+def account_status(ident: int, data: AccountStatus, user: User=admin, db: Session=DB):
+    account = db.scalar(select(User).where(User.id == ident).with_for_update().execution_options(populate_existing=True))
+    if account is None:
+        raise HTTPException(404, 'User not found')
+    # Protect administrators from accidental lockout; only manage non-admin staff.
+    if account.role == 'admin':
+        raise HTTPException(403, 'Administrator accounts cannot be disabled or re-enabled here')
+    account.active = data.active
+    db.execute(delete(AuthSession).where(AuthSession.user_id == ident))
+    audit(db, user, 'ACCOUNT_ENABLED' if data.active else 'ACCOUNT_DISABLED', f'users:{ident}')
+    db.commit()
+    return record(account)
+
 @app.get('/api/products')
 def products(user:User=read,db:Session=DB,limit:int=L,offset:int=O,search:str=''):
     return page(db,Product,limit,offset, (Product.name.ilike(f'%{search}%') | Product.sku.ilike(f'%{search}%')) if search else None)
