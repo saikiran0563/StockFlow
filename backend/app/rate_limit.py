@@ -14,8 +14,8 @@ class LoginLimiter:
         self.lock = Lock()
 
     def retry_after(self, key):
-        now = monotonic()
         with self.lock:
+            now = monotonic()
             while self.events and self.events[0][0] <= now - self.window:
                 _, old = self.events.popleft()
                 self.counts[old] -= 1
