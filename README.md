@@ -124,7 +124,7 @@ The test suite creates an isolated temporary SQLite database. It covers auth, au
 
 ## Production boundary / future enhancements
 
-This is a local portfolio v1, not a production-certified ERP. Before public exposure: disable demo seeding, remove demo login hints, initialize a real admin (`python -m app.seed --admin`), configure strong persistent JWT_SECRET, rotate all passwords, set strict CORS and HTTPS, add login rate limiting, refresh-token lifecycle, staff deactivation/reset flows, database backups, monitoring, PostgreSQL concurrent integration tests, dependency audit (the frontend lockfile is committed). Do not reuse seeded demo databases for production. JWTs are held in browser memory, expire after one hour, and are lost on page reload. Each login creates a database-backed session; successful sign-out deletes that session and rejects subsequent reuse of its token. Migration 0002 is required. Existing pre-upgrade tokens are invalidated. There is no payment, GST invoicing, purchase-order lifecycle, stock transfer, return processing, multi-tenant SaaS or public cloud deployment. CI is configured, not CD. Supplier receipts, low-stock dashboard, CSV and audit history are included. No paid cloud or AI API is required.
+This is a local portfolio v1, not a production-certified ERP. Production mode now rejects unsafe configuration and demo passwords, disables demo seeding and API docs, and applies a bounded login throttle. The Account page supports password changes; administrators can disable or re-enable non-admin staff. Both operations revoke affected sessions. Before public exposure, configure HTTPS, initialize a fresh non-demo database and administrator, configure trusted proxy handling and edge rate limiting, review dependency audit findings, and arrange backups and monitoring. Do not reuse seeded demo databases for production. JWTs are held in browser memory, expire after one hour, and are lost on page reload. Each login creates a database-backed session; successful sign-out deletes that session and rejects subsequent reuse of its token. Migration 0002 is required. Existing pre-upgrade tokens are invalidated. There is no payment, GST invoicing, purchase-order lifecycle, stock transfer, return processing, multi-tenant SaaS or public cloud deployment. CI is configured, not CD. Supplier receipts, low-stock dashboard, CSV and audit history are included. No paid cloud or AI API is required.
 
 ## References
 
@@ -147,3 +147,19 @@ After you run, understand, modify and test the project, describe your actual con
 - To run the browser smoke test on a fresh **disposable demo** Compose database, install Playwright into a separate Python environment (`python -m pip install playwright`, `python -m playwright install chromium`), then execute `python scripts/browser_smoke.py` from the repository root. It creates and ships an order, so do not run it on real business data.
 - For PostgreSQL tests outside CI, create a new empty database named `stockflow_test*`, set `STOCKFLOW_TEST_DATABASE_URL` to its connection URL, then run pytest from backend. Never point tests at your normal database. The test DB is not automatically dropped.
 - Deployment is deliberately not configured for a public demo with shared write-capable credentials. A secured HTTPS hosting environment and a non-demo administrator are prerequisites for production.
+
+## Production configuration (not a live deployment)
+
+- Use a fresh PostgreSQL database, never a shared demo database.
+- Set `STOCKFLOW_MODE=production`, `DEMO_SEED=false`, a private `DATABASE_URL`, and a randomly generated persistent `JWT_SECRET` (e.g. generate locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"`). Store secrets in the host's environment, not Git.
+- Set `CORS_ORIGINS` to explicit HTTPS frontend origins only when cross-origin requests are needed; leave it empty for same-origin hosting.
+- Apply `python -m alembic upgrade head` and create the initial administrator securely using `python -m app.seed --admin`. No migration beyond 0002 is required for this release.
+- Serve the built frontend and API under the same HTTPS origin, with `/api/` proxied to the backend. Local Compose ports are loopback-only and the supplied Nginx configuration is not a TLS deployment.
+- Use one backend worker for the built-in in-memory throttle, or replace it with shared/edge rate limiting. Configure trusted proxy forwarding; never trust arbitrary client-supplied IP headers. The built-in limit is 10 login attempts per client and 120 total per minute per process.
+- Users can change their own password from Account (all their sessions are revoked). Administrators can disable/re-enable non-admin staff from Users; administrator accounts are deliberately protected from that UI operation. Account recovery remains an administrative procedure, not self-service.
+- The frontend production build hides local demo hints. The production API refuses the known demo password even if a demo account is accidentally present. Do not deploy any demo database.
+- CI includes dependency audit reports; review and remediate findings before exposing the service. A successful build does not establish production security certification.
+
+### Windows startup (local PostgreSQL)
+
+From the root, run ` .\start-backend.ps1` in one PowerShell terminal and ` .\start-frontend.ps1` in another, after completing dependency setup. The backend helper prompts for your local database password and applies outstanding migrations. Open http://127.0.0.1:5173.

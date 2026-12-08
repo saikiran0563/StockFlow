@@ -1,4 +1,4 @@
-import os, secrets
+import secrets
 from datetime import datetime, timedelta, timezone
 import jwt
 from argon2 import PasswordHasher
@@ -9,8 +9,9 @@ from sqlalchemy import delete
 from sqlalchemy.orm import Session
 from .db import get_db
 from .models import User, AuthSession
+from .config import JWT_SECRET
 
-SECRET = os.getenv('JWT_SECRET') or secrets.token_urlsafe(48)
+SECRET = JWT_SECRET or secrets.token_urlsafe(48)
 if len(SECRET) < 32:
     raise RuntimeError('JWT_SECRET must contain at least 32 characters')
 ph = PasswordHasher()

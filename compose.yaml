@@ -17,6 +17,8 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://stockflow:${POSTGRES_PASSWORD:-stockflow_local_only}@db:5432/stockflow
       JWT_SECRET: ${JWT_SECRET:-}
+      STOCKFLOW_MODE: ${STOCKFLOW_MODE:-development}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       DEMO_SEED: ${DEMO_SEED:-true}
     depends_on:
       db:
