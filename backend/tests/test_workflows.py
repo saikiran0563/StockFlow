@@ -241,3 +241,88 @@ def test_role_is_rechecked_and_disabled_account_denied(client, auth):
             viewer.role = 'viewer'
             viewer.active = True
             db.commit()
+
+def test_account_lifecycle(client, auth):
+    create = client.post('/api/users', headers=auth['admin'], json={
+        'username': 'lifecycle_staff', 'password': 'LifecycleOriginal123!', 'role': 'viewer'})
+    assert create.status_code == 201, create.text
+    ident = create.json()['id']
+    def login(password):
+        response = client.post('/api/auth/login', data={'username': 'lifecycle_staff', 'password': password})
+        return response
+    def headers(response):
+        assert response.status_code == 200, response.text
+        return {'Authorization': 'Bearer ' + response.json()['access_token']}
+    one = headers(login('LifecycleOriginal123!'))
+    two = headers(login('LifecycleOriginal123!'))
+    changed = client.post('/api/auth/change-password', headers=one, json={
+        'current_password': 'LifecycleOriginal123!', 'new_password': 'LifecycleReplacement123!'})
+    assert changed.status_code == 200, changed.text
+    for session in (one, two):
+        assert client.get('/api/dashboard', headers=session).status_code == 401
+    assert login('LifecycleOriginal123!').status_code == 401
+    three = headers(login('LifecycleReplacement123!'))
+    endpoint = f'/api/users/{ident}/status'
+    assert client.put(endpoint, headers=auth['manager'], json={'active': False}).status_code == 403
+    assert client.put(endpoint, headers=auth['admin'], json={'active': False}).status_code == 200
+    assert client.get('/api/dashboard', headers=three).status_code == 401
+    assert login('LifecycleReplacement123!').status_code == 401
+    assert client.put(endpoint, headers=auth['admin'], json={'active': True}).status_code == 200
+    assert client.get('/api/dashboard', headers=three).status_code == 401
+    assert login('LifecycleReplacement123!').status_code == 200
+    admin_id = client.get('/api/auth/me', headers=auth['admin']).json()['id']
+    assert client.put(f'/api/users/{admin_id}/status', headers=auth['admin'], json={'active': False}).status_code == 403
+
+def test_login_throttle(client, monkeypatch):
+    from app import main
+    from app.rate_limit import LoginLimiter
+    monkeypatch.setattr(main, 'PRODUCTION', True)
+    monkeypatch.setattr(main, 'login_limiter', LoginLimiter(per_client=2, total=3))
+    for _ in range(2):
+        r = client.post('/api/auth/login', data={'username': 'unknown', 'password': 'invalid'})
+        assert r.status_code == 401
+    r = client.post('/api/auth/login', data={'username': 'unknown', 'password': 'invalid'})
+    assert r.status_code == 429
+    assert int(r.headers['Retry-After']) > 0
+
+def test_production_demo_password_blocked(client, auth, monkeypatch):
+    from app import main
+    from app.rate_limit import LoginLimiter
+    monkeypatch.setattr(main, 'PRODUCTION', True)
+    monkeypatch.setattr(main, 'login_limiter', LoginLimiter())
+    assert client.post('/api/auth/login', data={'username': 'admin', 'password': 'StockFlowDemo123!'}).status_code == 401
+    assert client.post('/api/users', headers=auth['admin'], json={
+        'username': 'unsafe_demo', 'password': 'StockFlowDemo123!', 'role': 'viewer'}).status_code == 422
+
+def test_validation_does_not_echo_password(client, auth):
+    r = client.post('/api/auth/change-password', headers=auth['viewer'], json={
+        'current_password': 'old', 'new_password': 'TooShort'})
+    assert r.status_code == 422
+    assert 'TooShort' not in r.text
+    assert r.headers['Cache-Control'] == 'no-store'
+
+@pytest.mark.parametrize('override', [
+    {'JWT_SECRET': ''},
+    {'DATABASE_URL': 'sqlite:///unsafe.db'},
+    {'DEMO_SEED': 'true'},
+    {'CORS_ORIGINS': '*'},
+    {'CORS_ORIGINS': 'http://example.test'},
+])
+def test_unsafe_production_config_rejected(override):
+    import os, subprocess, sys
+    env = {**os.environ, 'STOCKFLOW_MODE': 'production',
+           'JWT_SECRET': 'test-example-configuration-only-0123456789XYZ',
+           'DATABASE_URL': 'postgresql+psycopg://user:password@localhost/db',
+           'DEMO_SEED': 'false', 'CORS_ORIGINS': 'https://example.test', **override}
+    result = subprocess.run([sys.executable, '-c', 'import app.config'], env=env, capture_output=True, text=True)
+    assert result.returncode != 0, override
+    assert 'RuntimeError' in result.stderr
+
+def test_safe_production_config_accepted():
+    import os, subprocess, sys
+    env = {**os.environ, 'STOCKFLOW_MODE': 'production',
+           'JWT_SECRET': 'test-example-configuration-only-0123456789XYZ',
+           'DATABASE_URL': 'postgresql+psycopg://user:password@localhost/db',
+           'DEMO_SEED': 'false', 'CORS_ORIGINS': 'https://example.test'}
+    result = subprocess.run([sys.executable, '-c', 'from app.config import PRODUCTION; assert PRODUCTION'], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
