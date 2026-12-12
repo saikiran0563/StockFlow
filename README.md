@@ -27,7 +27,17 @@ StockFlow is a single-company full-stack portfolio application that helps a dist
 
 ## Application preview
 
-The [successful main-branch CI run](https://github.com/saikiran0563/StockFlow/actions/runs/48007554056) generated real dashboard and order screenshots using the seeded demo database. Download the `browser-screenshots` artifact from that run while it is available (GitHub sign-in may be required). [Screenshot instructions](docs/screenshots/README.md).
+![StockFlow dashboard — inventory metrics and order pipeline](docs/screenshots/dashboard.png)
+
+*Local application with fictional demo data.*
+
+| Inventory management | Sales order creation |
+| --- | --- |
+| [![Inventory controls and stock balances](docs/screenshots/inventory.png)](docs/screenshots/inventory.png) | [![Sales order creation](docs/screenshots/orders.png)](docs/screenshots/orders.png) |
+
+**[View all 16 application screenshots →](docs/screenshots/README.md)** — sign-in, dashboard, products, inventory, orders, customers, suppliers, warehouses, ledger, audit and staff administration.
+
+The [successful main-branch CI run](https://github.com/saikiran0563/StockFlow/actions/runs/48007554056) also generated browser-test screenshots using a disposable demo database; these are available as a workflow artifact until it expires.
 
 ## Architecture
 
