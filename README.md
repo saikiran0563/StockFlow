@@ -11,7 +11,7 @@
 
 StockFlow is a single-company full-stack portfolio application that helps a distribution business track stock across warehouses, manage sales orders and enforce staff permissions. Its core engineering challenge is preventing overselling when orders compete for the same inventory.
 
-**Current status:** v1.1 local portfolio edition. Cloud deployment is not configured. All seeded data is fictional.
+**Current status:** v1.1 local portfolio edition. Cloud deployment is not configured. All seeded data is fictional. See [free-only deployment readiness](docs/deployment.md) for the prerequisites and release rehearsal.
 
 ## Highlights
 
@@ -37,7 +37,7 @@ StockFlow is a single-company full-stack portfolio application that helps a dist
 
 **[View all 16 application screenshots →](docs/screenshots/README.md)** — sign-in, dashboard, products, inventory, orders, customers, suppliers, warehouses, ledger, audit and staff administration.
 
-The [successful main-branch CI run](https://github.com/saikiran0563/StockFlow/actions/runs/48007554056) also generated browser-test screenshots using a disposable demo database; these are available as a workflow artifact until it expires.
+The [successful main-branch CI run](https://github.com/saikiran0563/StockFlow/actions/runs/49346436353) also generated browser-test screenshots using a disposable demo database; these are available as a workflow artifact until it expires.
 
 ## Architecture
 
